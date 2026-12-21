@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SKU, Size અને Quantity સ્કેનર (ફક્ત 3 વિગતો)</title>
+  <style>
+    :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --slate: #475569; --bg: #f1f5f9; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, 'Noto Sans Gujarati', sans-serif; margin: 0; padding: 12px; background: var(--bg); color: #0f172a; }
+    .card { max-width: 960px; margin: 0 auto 14px; background: #fff; padding: 16px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    h1 { margin: 0 0 6px; font-size: 1.3rem; }
+    h2 { margin: 0 0 10px; font-size: 1.05rem; color: #1e293b; }
+    .sub { color: #64748b; font-size: 0.85rem; margin: 0 0 12px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    input, select, button, textarea { padding: 10px 12px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 14px; }
+    input, select { flex: 1; min-width: 120px; }
+    textarea { width: 100%; min-height: 76px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.success { background: var(--success); }
+    button.danger { background: var(--danger); }
+    button.secondary { background: var(--slate); }
+    #cameraBox { position: relative; width: 100%; max-width: 480px; margin: 10px auto; border-radius: 12px; overflow: hidden; background: #000; display: none; }
+    #video { width: 100%; display: block; max-height: 360px; object-fit: cover; }
+    #status { font-size: 0.88rem; color: #334155; background: #e2e8f0; padding: 8px 12px; border-radius: 8px; margin-top: 8px; display: none; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .stat { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; text-align: center; }
+    .stat .num { font-size: 1.4rem; font-weight: 700; color: var(--primary); }
+    .stat .lbl { font-size: 0.78rem; color: #64748b; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 9px 6px; text-align: left; }
+    th { background: #f8fafc; font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; background: #dbeafe; color: #1d4ed8; }
+    .qty-btn { padding: 4px 9px; font-size: 13px; margin: 0 2px; border-radius: 6px; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <div class="card">
+    <h1>SKU, Size અને Quantity સ્કેનર</h1>
+    <p class="sub">બારકોડ અથવા લેબલ ડેટામાંથી વધારાની માહિતી દૂર કરીને ફક્ત SKU, સાઇઝ અને ક્વોન્ટિટી અલગ તારવે છે.</p>
+    <div class="row">
+      <button id="startCamBtn" class="success">કેમેરો ચાલુ કરો</button>
+      <button id="stopCamBtn" class="danger" style="display:none;">બંધ કરો</button>
+      <button id="captureBtn" style="display:none;">લેબલ સ્કેન કરો</button>
+      <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+      <button id="uploadBtn" class="secondary">ફોટો અપલોડ</button>
+    </div>
+    <div id="cameraBox"><video id="video" playsinline autoplay muted></video></div>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>સ્કેન/લેબલ ટેક્સ્ટ પેસ્ટ કરો (વધારાની માહિતી આપમેળે દૂર થશે)</h2>
+    <div class="row">
+      <textarea id="rawLabelInput" placeholder="દા.ત. ORDER: 9912 | SKU: CRT-101-XL | SIZE: XL | QTY: 12 | MRP: 799 | LOT: A9"></textarea>
+    </div>
+    <div class="row">
+      <button id="parseTextBtn">ફક્ત SKU, Size, Quantity કાઢો</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="num" id="totalLabels">0</div><div class="lbl">કુલ ક્વોન્ટિટી</div></div>
+      <div class="stat"><div class="num" id="totalSkus">0</div><div class="lbl">અલગ SKU+Size</div></div>
+      <div class="stat"><div class="num" id="totalPending">0</div><div class="lbl">કુલ પેન્ડિંગ પીસ</div></div>
+    </div>
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="margin:0;">રિપોર્ટ (SKU, Size, Quantity)</h2>
+      <div style="display:flex; gap:6px;">
+        <button id="exportBtn" class="secondary">CSV ડાઉનલોડ</button>
+        <button id="clearBtn" class="danger">બધું સાફ</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>SKU</th><th>Size</th><th>Quantity</th><th>બદલો</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'sku_size_qty_only_v1';
+    let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    let stream = null;
+    let barcodeLoop = null;
+    let lastBarcode = '';
+    let lastBarcodeTime = 0;
+
+    const statusEl = document.getElementById('status');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const cameraBox = document.getElementById('cameraBox');
+    const startCamBtn = document.getElementById('startCamBtn');
+    const stopCamBtn = document.getElementById('stopCamBtn');
+    const captureBtn = document.getElementById('captureBtn');
+
+    function setStatus(msg) {
+      statusEl.style.display = 'block';
+      statusEl.textContent = msg;
+    }
+
+    function normalizeSize(rawSize) {
+      const s = String(rawSize || '').trim().toUpperCase();
+      if (!s) return 'FREE';
+      if (s === 'XXL') return '2XL';
+      if (s === 'XXXL') return '3XL';
+      if (s === 'FREE SIZE') return 'FREE';
+      return s;
+    }
+
+    // Strips extra label/barcode noise (AWB, MRP, GST, date, address) and extracts ONLY { sku, size, quantity }
+    function extractSkuSizeQty(rawText) {
+      const text = String(rawText || '')
+        .replace(/\b(?:AWB|ORDER|INV|INVOICE|MRP|PRICE|GST|HSN|LOT|BATCH|MFG|EXP|PIN|COD|WEIGHT|WT|COURIER|ADDRESS)[\s:=-]*[A-Z0-9./-]*\b/gi, ' ')
+        .replace(/[\r\n|]+/g, ' ');
+
+      const skuMatch =
+        text.match(/\b(?:SKU(?:\s*ID)?|STYLE(?:\s*CODE)?|ITEM(?:\s*CODE)?)\s*[:=-]?\s*([A-Z0-9][A-Z0-9._/-]{1,})/i) ||
+        text.match(/\b([A-Z]{2,}(?:[-_][A-Z0-9]+){1,4})\b/);
+
+      const sizeMatch =
+        text.match(/\b(?:SIZE|SZ)\s*[:=-]?\s*(3XL|2XL|XXXL|XXL|XL|XS|S|M|L|FREE(?:\s*SIZE)?)\b/i) ||
+        text.match(/[-_](3XL|2XL|XXXL|XXL|XL|XS|S|M|L)\b/i) ||
+        text.match(/\b(3XL|2XL|XXXL|XXL|XL|XS|S|M|L)\b/i);
+
+      const qtyMatch =
+        text.match(/\b(?:QTY|QUANTITY|PCS|PC|UNITS?)\s*[:=-]?\s*([0-9]+)\b/i);
+
+      let sku = skuMatch ? skuMatch[1].trim().toUpperCase() : '';
+      let size = sizeMatch ? normalizeSize(sizeMatch[1]) : 'FREE';
+
+      if (sku) {
+        const trailingSize = sku.match(/[-_](3XL|2XL|XXXL|XXL|XL|XS|S|M|L)$/i);
+        if (trailingSize) {
+          if (!sizeMatch) size = normalizeSize(trailingSize[1]);
+          sku = sku.replace(/[-_](3XL|2XL|XXXL|XXL|XL|XS|S|M|L)$/i, '');
+        }
+      }
+
+      const quantity = qtyMatch ? Math.max(1, parseInt(qtyMatch[1], 10) || 1) : 1;
+      return { sku, size, quantity };
+    }
+
+    function save() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      render();
+    }
+
+    function addExtractedRecord(rawText) {
+      const { sku, size, quantity } = extractSkuSizeQty(rawText);
+      if (!sku) {
+        setStatus('SKU મળી શક્યો નથી. કૃપા કરીને સ્પષ્ટ લેબલ/બારકોડ ડેટા આપો.');
+        return false;
+      }
+      const existing = items.find(x => x.sku === sku && x.size === size);
+      if (existing) existing.quantity += quantity;
+      else items.push({ sku, size, quantity });
+      save();
+      setStatus(`નોંધાયું: SKU=${sku}, Size=${size}, Quantity=${quantity}`);
+      return true;
+    }
+
+    function render() {
+      const tbody = document.getElementById('tbody');
+      const total = items.reduce((s, x) => s + x.quantity, 0);
+      document.getElementById('totalLabels').textContent = total;
+      document.getElementById('totalSkus').textContent = items.length;
+      document.getElementById('totalPending').textContent = total;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#64748b;">હજુ કોઈ ડેટા નથી.</td></tr>';
+        return;
+      }
+      const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku) || a.size.localeCompare(b.size));
+      tbody.innerHTML = sorted.map(x => `
+        <tr>
+          <td><strong>${x.sku}</strong></td>
+          <td><span class="badge">${x.size}</span></td>
+          <td><strong>${x.quantity}</strong></td>
+          <td>
+            <button class="qty-btn success" onclick="adjust('${x.sku.replace(/'/g, "\\'")}', '${x.size}', 1)">+</button>
+            <button class="qty-btn secondary" onclick="adjust('${x.sku.replace(/'/g, "\\'")}', '${x.size}', -1)">−</button>
+          </td>
+        </tr>`).join('');
+    }
+
+    window.adjust = (sku, size, delta) => {
+      const idx = items.findIndex(x => x.sku === sku && x.size === size);
+      if (idx === -1) return;
+      items[idx].quantity += delta;
+      if (items[idx].quantity <= 0) items.splice(idx, 1);
+      save();
+    };
+
+    async function scanImageSource(source) {
+      setStatus('લેબલ વાંચી રહ્યા છીએ...');
+      try {
+        const res = await Tesseract.recognize(source, 'eng');
+        addExtractedRecord((res.data && res.data.text) || '');
+      } catch (err) {
+        setStatus('સ્કેન ભૂલ: ' + err.message);
+      }
+    }
+
+    async function startCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        cameraBox.style.display = 'block';
+        startCamBtn.style.display = 'none';
+        stopCamBtn.style.display = 'inline-block';
+        captureBtn.style.display = 'inline-block';
+        setStatus('કેમેરો ચાલુ છે.');
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['code_128', 'code_39', 'qr_code', 'ean_13'] });
+          barcodeLoop = setInterval(async () => {
+            if (!stream || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes.length && codes[0].rawValue) {
+                const val = codes[0].rawValue.trim();
+                const now = Date.now();
+                if (val !== lastBarcode || now - lastBarcodeTime > 3000) {
+                  lastBarcode = val;
+                  lastBarcodeTime = now;
+                  addExtractedRecord(val);
+                }
+              }
+            } catch {}
+          }, 800);
+        }
+      } catch {
+        setStatus('કેમેરો ખૂલી શક્યો નથી.');
+      }
+    }
+
+    function stopCamera() {
+      if (barcodeLoop) { clearInterval(barcodeLoop); barcodeLoop = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      cameraBox.style.display = 'none';
+      startCamBtn.style.display = 'inline-block';
+      stopCamBtn.style.display = 'none';
+      captureBtn.style.display = 'none';
+    }
+
+    startCamBtn.addEventListener('click', startCamera);
+    stopCamBtn.addEventListener('click', stopCamera);
+    captureBtn.addEventListener('click', async () => {
+      if (!stream || video.readyState < 2) return;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      await scanImageSource(canvas);
+    });
+    document.getElementById('uploadBtn').addEventListener('click', () => document.getElementById('photoInput').click());
+    document.getElementById('photoInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (file) await scanImageSource(file);
+      e.target.value = '';
+    });
+    document.getElementById('parseTextBtn').addEventListener('click', () => {
+      const el = document.getElementById('rawLabelInput');
+      if (addExtractedRecord(el.value)) el.value = '';
+    });
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const rows = [['SKU', 'Size', 'Quantity']].concat(items.map(x => [x.sku, x.size, x.quantity]));
+      const csv = rows.map(r => r.join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      a.download = 'sku-size-quantity.csv';
+      a.click();
+    });
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      if (confirm('બધો ડેટા સાફ કરવો છે?')) {
+        items = [];
+        save();
+        setStatus('બધો ડેટા સાફ થઈ ગયો.');
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
