@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="gu">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>SKU ઓટો-સ્કેનર (Continuous OCR)</title>
+  <style>
+    :root { --primary: #2563eb; --success: #16a34a; --danger: #dc2626; --slate: #475569; --bg: #f1f5f9; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, 'Noto Sans Gujarati', sans-serif; margin: 0; padding: 12px; background: var(--bg); color: #0f172a; }
+    .card { max-width: 960px; margin: 0 auto 14px; background: #fff; padding: 16px; border-radius: 14px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+    h1 { margin: 0 0 6px; font-size: 1.3rem; }
+    h2 { margin: 0 0 10px; font-size: 1.05rem; color: #1e293b; }
+    .sub { color: #64748b; font-size: 0.85rem; margin: 0 0 12px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+    input, select, button { padding: 10px 12px; border-radius: 8px; border: 1px solid #cbd5e1; font-size: 14px; }
+    input, select { flex: 1; min-width: 110px; }
+    button { background: var(--primary); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+    button.success { background: var(--success); }
+    button.danger { background: var(--danger); }
+    button.secondary { background: var(--slate); }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .toggle-pill { display: inline-flex; align-items: center; gap: 6px; background: #eff6ff; border: 1px solid #bfdbfe; color: #1d4ed8; padding: 8px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; cursor: pointer; user-select: none; }
+    .toggle-pill input { width: auto; min-width: auto; margin: 0; }
+    #cameraBox { position: relative; width: 100%; max-width: 480px; margin: 10px auto; border-radius: 12px; overflow: hidden; background: #000; display: none; }
+    #video { width: 100%; display: block; max-height: 360px; object-fit: cover; }
+    .scan-guide { position: absolute; inset: 15% 8%; border: 3px dashed #38bdf8; border-radius: 10px; pointer-events: none; box-shadow: 0 0 0 9999px rgba(0,0,0,0.28); transition: border-color 0.2s ease, transform 0.2s ease; }
+    .scan-guide.scanning { border-color: #f59e0b; }
+    .scan-guide.matched { border-color: #22c55e; border-style: solid; transform: scale(1.02); }
+    .scan-badge { position: absolute; top: 8px; left: 8px; background: rgba(15,23,42,0.78); color: #fff; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    #status { font-size: 0.88rem; color: #334155; background: #e2e8f0; padding: 8px 12px; border-radius: 8px; margin-top: 8px; display: none; }
+    #status.ok { background: #dcfce7; color: #166534; font-weight: 600; }
+    #status.warn { background: #fef3c7; color: #92400e; }
+    .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+    .stat { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; text-align: center; }
+    .stat .num { font-size: 1.4rem; font-weight: 700; color: var(--primary); }
+    .stat .lbl { font-size: 0.78rem; color: #64748b; }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 13px; }
+    th, td { border-bottom: 1px solid #e2e8f0; padding: 9px 6px; text-align: left; }
+    th { background: #f8fafc; font-weight: 600; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 12px; background: #dbeafe; color: #1d4ed8; }
+    .qty-btn { padding: 4px 9px; font-size: 13px; margin: 0 2px; border-radius: 6px; }
+    .table-wrap { overflow-x: auto; }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+  <div class="card">
+    <h1>📷 SKU સતત ઓટો-સ્કેનર (Meesho / Flipkart)</h1>
+    <p class="sub">કેમેરો ચાલુ કરો અને લેબલ બોક્સમાં રાખો — બટન દબાવ્યા વગર OCR આપમેળે SKU, સાઈઝ અને ક્વોન્ટિટી ઉમેરશે.</p>
+
+    <div class="row">
+      <button id="startCamBtn" class="success">📷 કેમેરો ચાલુ કરો</button>
+      <button id="stopCamBtn" class="danger" style="display:none;">⏹ બંધ કરો</button>
+      <button id="captureBtn" style="display:none;">🔍 હવે સ્કેન કરો</button>
+      <label class="toggle-pill" title="દરેક લેબલ માટે બટન દબાવવું નહીં પડે">
+        <input type="checkbox" id="autoScanToggle" checked />
+        ⚡ ઓટો-સ્કેન
+      </label>
+      <input id="photoInput" type="file" accept="image/*" capture="environment" style="display:none;" />
+      <button id="uploadBtn" class="secondary">🖼 ફોટો અપલોડ</button>
+    </div>
+
+    <div class="row" style="font-size:12px;color:#475569;">
+      <label style="display:flex;align-items:center;gap:6px;">
+        ડુપ્લિકેટ કૂલડાઉન (સેકન્ડ):
+        <input id="cooldownInput" type="number" min="2" max="15" value="4" style="max-width:72px;padding:6px 8px;" />
+      </label>
+    </div>
+
+    <div id="cameraBox">
+      <video id="video" playsinline autoplay muted></video>
+      <div class="scan-guide" id="scanGuide"></div>
+      <div class="scan-badge" id="scanBadge">તૈયાર</div>
+    </div>
+    <canvas id="canvas" style="display:none;"></canvas>
+    <div id="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>મેન્યુઅલ SKU અને સાઈઝ ઉમેરો</h2>
+    <div class="row">
+      <input id="skuInput" placeholder="SKU (દા.ત. URBAN-BLUE, MASTER-MARK)" />
+      <select id="sizeInput">
+        <option value="XS">XS</option>
+        <option value="S">S</option>
+        <option value="M">M</option>
+        <option value="L" selected>L</option>
+        <option value="XL">XL</option>
+        <option value="XXL">XXL</option>
+        <option value="2XL">2XL</option>
+        <option value="3XL">3XL</option>
+        <option value="XXXL">XXXL</option>
+        <option value="FREE">Free Size</option>
+      </select>
+      <input id="qtyInput" type="number" min="1" value="1" placeholder="પીસ" style="max-width:90px;" />
+      <button id="addBtn">+ ઉમેરો</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="stats">
+      <div class="stat"><div class="num" id="totalLabels">0</div><div class="lbl">કુલ સ્કેન લેબલ</div></div>
+      <div class="stat"><div class="num" id="totalSkus">0</div><div class="lbl">અલગ SKU+સાઈઝ</div></div>
+      <div class="stat"><div class="num" id="totalPending">0</div><div class="lbl">કુલ પેન્ડિંગ પીસ</div></div>
+    </div>
+
+    <div class="row" style="justify-content: space-between;">
+      <h2 style="margin:0;">📊 પેન્ડિંગ રિપોર્ટ (SKU અને સાઈઝ પ્રમાણે)</h2>
+      <div style="display:flex; gap:6px;">
+        <button id="exportBtn" class="secondary">⬇ CSV ડાઉનલોડ</button>
+        <button id="clearBtn" class="danger">🗑 બધું સાફ</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>SKU</th>
+            <th>સાઈઝ</th>
+            <th>પેન્ડિંગ પીસ</th>
+            <th>બદલો</th>
+          </tr>
+        </thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'sku_size_scanner_v2';
+    let items = JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]');
+    let stream = null;
+    let ocrWorker = null;
+    let autoLoop = null;
+    let barcodeLoop = null;
+    let isOcrBusy = false;
+    let lastDetectKey = '';
+    let lastDetectTime = 0;
+
+    const statusEl = document.getElementById('status');
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const cameraBox = document.getElementById('cameraBox');
+    const scanGuide = document.getElementById('scanGuide');
+    const scanBadge = document.getElementById('scanBadge');
+    const startCamBtn = document.getElementById('startCamBtn');
+    const stopCamBtn = document.getElementById('stopCamBtn');
+    const captureBtn = document.getElementById('captureBtn');
+    const autoScanToggle = document.getElementById('autoScanToggle');
+    const cooldownInput = document.getElementById('cooldownInput');
+
+    function setStatus(msg, tone = '') {
+      statusEl.style.display = 'block';
+      statusEl.className = tone;
+      statusEl.textContent = msg;
+    }
+
+    function flashGuide(cls, badgeText) {
+      scanGuide.className = 'scan-guide ' + (cls || '');
+      if (badgeText) scanBadge.textContent = badgeText;
+      if (cls === 'matched') {
+        setTimeout(() => {
+          scanGuide.className = 'scan-guide';
+          scanBadge.textContent = autoScanToggle.checked ? 'ઓટો-સ્કેન ચાલુ' : 'તૈયાર';
+        }, 900);
+      }
+    }
+
+    function beep() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        osc.frequency.value = 880;
+        osc.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => { osc.stop(); ctx.close(); }, 120);
+      } catch {}
+    }
+
+    function save() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      render();
+    }
+
+    function addEntry(sku, size, qty = 1) {
+      const cleanSku = String(sku || '').trim().toUpperCase();
+      const cleanSize = String(size || 'FREE').trim().toUpperCase();
+      const n = Math.max(1, parseInt(qty, 10) || 1);
+      if (!cleanSku) return false;
+      const existing = items.find(x => x.sku === cleanSku && x.size === cleanSize);
+      if (existing) existing.qty += n;
+      else items.push({ sku: cleanSku, size: cleanSize, qty: n });
+      beep();
+      save();
+      flashGuide('matched', 'ઉમેરાયું: ' + cleanSku);
+      setStatus('ઉમેરાયું: ' + cleanSku + ' | સાઈઝ: ' + cleanSize + ' | +' + n + ' પીસ', 'ok');
+      return true;
+    }
+
+    function render() {
+      const tbody = document.getElementById('tbody');
+      const total = items.reduce((s, x) => s + x.qty, 0);
+      document.getElementById('totalLabels').textContent = total;
+      document.getElementById('totalSkus').textContent = items.length;
+      document.getElementById('totalPending').textContent = total;
+      if (!items.length) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center;color:#64748b;">હજુ કોઈ લેબલ સ્કેન થયું નથી.</td></tr>';
+        return;
+      }
+      const sorted = [...items].sort((a, b) => a.sku.localeCompare(b.sku) || a.size.localeCompare(b.size));
+      tbody.innerHTML = sorted.map(x => `
+        <tr>
+          <td><strong>${x.sku}</strong></td>
+          <td><span class="badge">${x.size}</span></td>
+          <td><strong>${x.qty}</strong></td>
+          <td>
+            <button class="qty-btn success" onclick="adjust('${x.sku.replace(/'/g, "\\'")}', '${x.size}', 1)">+</button>
+            <button class="qty-btn secondary" onclick="adjust('${x.sku.replace(/'/g, "\\'")}', '${x.size}', -1)">−</button>
+          </td>
+        </tr>`).join('');
+    }
+
+    window.adjust = (sku, size, delta) => {
+      const idx = items.findIndex(x => x.sku === sku && x.size === size);
+      if (idx === -1) return;
+      items[idx].qty += delta;
+      if (items[idx].qty <= 0) items.splice(idx, 1);
+      save();
+    };
+
+    const LABEL_STOPWORDS = new Set(['SKU', 'ID', 'SIZE', 'SZ', 'QTY', 'QUANTITY', 'PCS', 'PIECE', 'PIECES', 'ORDER', 'COLOR', 'COLOUR', 'STYLE', 'CODE', 'NAME', 'TOTAL']);
+
+    function parseLabelText(text) {
+      const raw = String(text || '').replace(/\r/g, '\n');
+      const lines = raw.split(/\n+/).map(l => l.trim()).filter(Boolean);
+      let sku = '';
+      let size = '';
+      let qty = 1;
+
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+        const nextLine = lines[i + 1] || '';
+
+        if (!sku) {
+          const sameLineSku = line.match(/(?:SKU(?:\s*ID)?|STYLE|CODE)\s*[:\-]?\s*([A-Za-z0-9][A-Za-z0-9\-_\/. ]{1,30})/i);
+          if (sameLineSku && !LABEL_STOPWORDS.has(sameLineSku[1].trim().toUpperCase())) {
+            sku = sameLineSku[1].trim().split(/\s{2,}|\s+(?:SIZE|SZ|QTY|QUANTITY|PCS)\b/i)[0].trim();
+          } else if (/^(?:SKU(?:\s*ID)?|STYLE|CODE)\s*[:\-]?$/i.test(line) && nextLine) {
+            const candidate = nextLine.trim();
+            if (candidate && !LABEL_STOPWORDS.has(candidate.toUpperCase())) sku = candidate;
+          }
+        }
+
+        if (!size) {
+          const sameLineSize = line.match(/(?:SIZE|SZ)\s*[:\-]?\s*(XXXL|XXL|3XL|2XL|XL|XS|S|M|L|FREE)\b/i);
+          if (sameLineSize) {
+            size = sameLineSize[1];
+          } else if (/^(?:SIZE|SZ)\s*[:\-]?$/i.test(line) && nextLine) {
+            const nextSize = nextLine.match(/^(XXXL|XXL|3XL|2XL|XL|XS|S|M|L|FREE)\b/i);
+            if (nextSize) size = nextSize[1];
+          } else {
+            const bareSize = line.match(/\b(XXXL|XXL|3XL|2XL|XL|XS|S|M|L)\b/i);
+            if (bareSize && !/^(?:SKU|QTY|QUANTITY)/i.test(line)) size = bareSize[1];
+          }
+        }
+
+        const sameLineQty = line.match(/(?:QTY|QUANTITY|PCS)\s*[:\-]?\s*(\d{1,3})\b/i);
+        if (sameLineQty) {
+          qty = parseInt(sameLineQty[1], 10) || 1;
+        } else if (/^(?:QTY|QUANTITY|PCS)\s*[:\-]?$/i.test(line) && nextLine) {
+          const nextQty = nextLine.match(/^(\d{1,3})\b/);
+          if (nextQty) qty = parseInt(nextQty[1], 10) || 1;
+        }
+      }
+
+      if (!sku) {
+        const token = raw.match(/\b[A-Z]{2,}[A-Z0-9]*[\-_][A-Z0-9]+(?:[\-_][A-Z0-9]+)?\b/);
+        if (token) sku = token[0];
+      }
+
+      if (!size && sku) {
+        const tail = sku.match(/[\-_](XXXL|XXL|3XL|2XL|XL|XS|S|M|L)$/i);
+        if (tail) size = tail[1];
+      }
+
+      return { sku: sku.toUpperCase(), size: (size || 'FREE').toUpperCase(), qty };
+    }
+
+    function captureGuideCanvas() {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      if (!vw || !vh) return null;
+      const sx = Math.floor(vw * 0.08);
+      const sy = Math.floor(vh * 0.15);
+      const sw = Math.floor(vw * 0.84);
+      const sh = Math.floor(vh * 0.70);
+      canvas.width = sw;
+      canvas.height = sh;
+      canvas.getContext('2d').drawImage(video, sx, sy, sw, sh, 0, 0, sw, sh);
+      return canvas;
+    }
+
+    async function getWorker() {
+      if (!ocrWorker) {
+        setStatus('OCR એન્જિન લોડ થઈ રહ્યું છે...', 'warn');
+        ocrWorker = await Tesseract.createWorker('eng');
+      }
+      return ocrWorker;
+    }
+
+    async function scanImageSource(source, isAuto = false) {
+      if (isOcrBusy) return;
+      isOcrBusy = true;
+      try {
+        if (!isAuto) setStatus('લેબલ વાંચી રહ્યો છું... (OCR)');
+        flashGuide('scanning', isAuto ? 'સ્કેનિંગ...' : 'વાંચી રહ્યું છે...');
+        const worker = await getWorker();
+        const res = await worker.recognize(source);
+        const text = res.data.text || '';
+        const parsed = parseLabelText(text);
+        if (parsed.sku) {
+          const key = parsed.sku + '|' + parsed.size + '|' + parsed.qty;
+          const now = Date.now();
+          const cooldownMs = Math.max(2000, (parseInt(cooldownInput.value, 10) || 4) * 1000);
+          if (!isAuto || key !== lastDetectKey || now - lastDetectTime > cooldownMs) {
+            lastDetectKey = key;
+            lastDetectTime = now;
+            addEntry(parsed.sku, parsed.size, parsed.qty);
+          } else {
+            flashGuide('', 'પહેલેથી ઉમેરાયેલું');
+          }
+        } else {
+          if (!isAuto) {
+            setStatus('SKU ઓટો-ડિટેક્ટ ન થયો. કૃપા કરીને લેબલ સ્પષ્ટ રાખો અથવા મેન્યુઅલ બોક્સમાં દાખલ કરો.', 'warn');
+          }
+          flashGuide('', autoScanToggle.checked ? 'ઓટો-સ્કેન ચાલુ' : 'તૈયાર');
+        }
+      } catch (err) {
+        if (!isAuto) setStatus('સ્કેન કરવામાં ભૂલ આવી: ' + err.message, 'warn');
+        flashGuide('', 'ભૂલ');
+      } finally {
+        isOcrBusy = false;
+      }
+    }
+
+    function startAutoOcrLoop() {
+      if (autoLoop) clearInterval(autoLoop);
+      autoLoop = setInterval(() => {
+        if (!stream || !autoScanToggle.checked || isOcrBusy || video.readyState < 2) return;
+        const cropped = captureGuideCanvas();
+        if (cropped) scanImageSource(cropped, true);
+      }, 1500);
+    }
+
+    async function startCamera() {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+          audio: false
+        });
+        video.srcObject = stream;
+        cameraBox.style.display = 'block';
+        startCamBtn.style.display = 'none';
+        stopCamBtn.style.display = 'inline-block';
+        captureBtn.style.display = 'inline-block';
+        scanBadge.textContent = autoScanToggle.checked ? 'ઓટો-સ્કેન ચાલુ' : 'તૈયાર';
+        setStatus('કેમેરો ચાલુ છે. લેબલ બોક્સમાં રાખો — ઓટો-સ્કેન આપમેળે વાંચશે.', 'ok');
+
+        getWorker().catch(() => {});
+        startAutoOcrLoop();
+
+        if ('BarcodeDetector' in window) {
+          const detector = new BarcodeDetector({ formats: ['code_128', 'code_39', 'qr_code', 'ean_13'] });
+          barcodeLoop = setInterval(async () => {
+            if (!stream || !autoScanToggle.checked || video.readyState < 2) return;
+            try {
+              const codes = await detector.detect(video);
+              if (codes.length && codes[0].rawValue) {
+                const val = codes[0].rawValue.trim();
+                const now = Date.now();
+                const cooldownMs = Math.max(2000, (parseInt(cooldownInput.value, 10) || 4) * 1000);
+                const key = 'BAR|' + val;
+                if (key !== lastDetectKey || now - lastDetectTime > cooldownMs) {
+                  lastDetectKey = key;
+                  lastDetectTime = now;
+                  const parsed = parseLabelText(val);
+                  if (parsed.sku) addEntry(parsed.sku, parsed.size, parsed.qty);
+                  else addEntry(val, 'FREE', 1);
+                }
+              }
+            } catch {}
+          }, 800);
+        }
+      } catch (err) {
+        setStatus('કેમેરો ખૂલી શક્યો નથી. પરમિશન ચેક કરો અથવા "ફોટો અપલોડ" વાપરો.', 'warn');
+      }
+    }
+
+    function stopCamera() {
+      if (autoLoop) { clearInterval(autoLoop); autoLoop = null; }
+      if (barcodeLoop) { clearInterval(barcodeLoop); barcodeLoop = null; }
+      if (stream) { stream.getTracks().forEach(t => t.stop()); stream = null; }
+      cameraBox.style.display = 'none';
+      startCamBtn.style.display = 'inline-block';
+      stopCamBtn.style.display = 'none';
+      captureBtn.style.display = 'none';
+      setStatus('કેમેરો બંધ થયો.');
+    }
+
+    autoScanToggle.addEventListener('change', () => {
+      if (!stream) return;
+      scanBadge.textContent = autoScanToggle.checked ? 'ઓટો-સ્કેન ચાલુ' : 'તૈયાર';
+      setStatus(autoScanToggle.checked ? 'સતત ઓટો-સ્કેન ચાલુ છે.' : 'ઓટો-સ્કેન બંધ છે. "હવે સ્કેન કરો" બટન વાપરો.');
+    });
+
+    startCamBtn.addEventListener('click', startCamera);
+    stopCamBtn.addEventListener('click', stopCamera);
+    captureBtn.addEventListener('click', async () => {
+      if (!stream || video.readyState < 2) return;
+      const cropped = captureGuideCanvas();
+      if (cropped) await scanImageSource(cropped, false);
+    });
+
+    document.getElementById('uploadBtn').addEventListener('click', () => document.getElementById('photoInput').click());
+    document.getElementById('photoInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (file) await scanImageSource(file, false);
+      e.target.value = '';
+    });
+
+    document.getElementById('addBtn').addEventListener('click', () => {
+      const sku = document.getElementById('skuInput').value;
+      const size = document.getElementById('sizeInput').value;
+      const qty = document.getElementById('qtyInput').value;
+      if (addEntry(sku, size, qty)) {
+        document.getElementById('skuInput').value = '';
+        document.getElementById('qtyInput').value = '1';
+      }
+    });
+
+    document.getElementById('exportBtn').addEventListener('click', () => {
+      const rows = [['SKU', 'Size', 'Pending Qty']].concat(items.map(x => [x.sku, x.size, x.qty]));
+      const csv = rows.map(r => r.join(',')).join('\n');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+      a.download = 'sku-size-pending-report.csv';
+      a.click();
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', () => {
+      if (confirm('બધો ડેટા સાફ કરવો છે?')) {
+        items = [];
+        lastDetectKey = '';
+        lastDetectTime = 0;
+        save();
+        setStatus('બધો ડેટા સાફ થઈ ગયો.');
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
